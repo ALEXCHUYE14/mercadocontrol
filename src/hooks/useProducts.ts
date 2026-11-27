@@ -15,6 +15,7 @@ import {
   type NewProductInput,
 } from '@/lib/db/repository';
 import { checkoutSale, voidSale, type CheckoutInput } from '@/lib/db/sales';
+import type { PurchaseInput } from '@/lib/db/suppliers';
 import type { WasteReason } from '@/types';
 
 import { KEYS } from '@/hooks/queryKeys';
@@ -52,6 +53,8 @@ export function useInvalidate() {
     qc.invalidateQueries({ queryKey: KEYS.credit });
     qc.invalidateQueries({ queryKey: KEYS.customers });
     qc.invalidateQueries({ queryKey: KEYS.reports });
+    qc.invalidateQueries({ queryKey: KEYS.suppliers });
+    qc.invalidateQueries({ queryKey: KEYS.priceTrend });
   };
 }
 
@@ -66,8 +69,8 @@ export function useAddProduct() {
 export function useRestock() {
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: (v: { productId: string; quantity: number; unitCost: number }) =>
-      restockProduct(v.productId, v.quantity, v.unitCost),
+    mutationFn: (v: { productId: string; quantity: number; unitCost: number; purchase?: PurchaseInput | null }) =>
+      restockProduct(v.productId, v.quantity, v.unitCost, v.purchase),
     onSuccess: invalidate,
   });
 }

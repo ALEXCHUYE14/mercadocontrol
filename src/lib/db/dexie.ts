@@ -12,11 +12,15 @@ import type {
   CreditPayment,
   Customer,
   DailyClosure,
+  Expense,
   InventoryLog,
   Product,
   Profile,
+  Purchase,
   Sale,
   SaleItem,
+  Supplier,
+  SupplierPayment,
   SyncMutation,
   WasteLog,
 } from '@/types';
@@ -32,6 +36,10 @@ export class MercadoControlDB extends Dexie {
   sale_items!: Table<SaleItem, string>;
   customers!: Table<Customer, string>;
   credit_payments!: Table<CreditPayment, string>;
+  suppliers!: Table<Supplier, string>;
+  purchases!: Table<Purchase, string>;
+  supplier_payments!: Table<SupplierPayment, string>;
+  expenses!: Table<Expense, string>;
   syncQueue!: Table<SyncMutation, number>;
   meta!: Table<{ key: string; value: unknown }, string>;
 
@@ -57,6 +65,15 @@ export class MercadoControlDB extends Dexie {
     this.version(3).stores({
       customers: 'id, owner_id, name',
       credit_payments: 'id, owner_id, customer_id, created_at',
+    });
+    // v4: proveedores, compras, pagos a proveedores, gastos y búsqueda por código de
+    // barras. Solo agrega tablas e índices; los datos previos se conservan.
+    this.version(4).stores({
+      products: 'id, owner_id, category_id, freshness, is_active, entry_date, barcode',
+      suppliers: 'id, owner_id, name',
+      purchases: 'id, owner_id, supplier_id, product_id, created_at',
+      supplier_payments: 'id, owner_id, supplier_id, created_at',
+      expenses: 'id, owner_id, created_at',
     });
   }
 }

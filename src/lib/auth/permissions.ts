@@ -15,7 +15,10 @@ export type Action =
   | 'closure'
   | 'reports'
   | 'manageTeam'
-  | 'editBusiness';   // datos del negocio y ticket
+  | 'editBusiness'    // datos del negocio y ticket
+  | 'suppliers'       // proveedores, compras y pagos a proveedores
+  | 'expenses'        // gastos del puesto
+  | 'manageCategories';
 
 const CAJERO: ReadonlySet<Action> = new Set<Action>(['sell', 'viewInventory', 'credit']);
 
@@ -33,6 +36,8 @@ const ROUTE_ACTION: Record<string, Action> = {
   '/cierre': 'closure',
   '/remates': 'editInventory',
   '/reportes': 'reports',
+  '/proveedores': 'suppliers',
+  '/gastos': 'expenses',
 };
 
 export function canOpenRoute(role: Role, pathname: string): boolean {

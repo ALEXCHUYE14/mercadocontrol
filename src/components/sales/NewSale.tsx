@@ -1,13 +1,17 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { PackageOpen, Plus, Search, ShoppingBasket } from 'lucide-react';
+import { PackageOpen, Plus, ScanLine, Search, ShoppingBasket } from 'lucide-react';
 import { useCategories, useProducts } from '@/hooks/useProducts';
 import { CartSheet, type CartEntry } from '@/components/sales/CartSheet';
+import { ProductAvatar } from '@/components/inventory/ProductAvatar';
+import { BarcodeScannerSheet, useCanScanBarcodes } from '@/components/inventory/BarcodeScanner';
+import { cleanBarcode, findByBarcode } from '@/lib/logic/barcode';
 import { TicketDialog } from '@/components/ticket/TicketDialog';
 import { Button } from '@/components/ui/button';
 import { EmptyState, Spinner } from '@/components/ui/feedback';
 import { cartSubtotal, parseMoney } from '@/lib/logic/cart';
+import { unitPriceFor } from '@/lib/logic/pricing';
 import { cn, formatPEN, formatQty } from '@/lib/utils';
 import type { Product, SaleWithItems } from '@/types';
 import Link from 'next/link';
@@ -28,8 +32,11 @@ export function NewSale() {
   const [query, setQuery] = useState('');
   const [cartOpen, setCartOpen] = useState(false);
   const [ticket, setTicket] = useState<SaleWithItems | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [scanMsg, setScanMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const scanSupported = useCanScanBarcodes();
 
-  const catIcon = useMemo(() => new Map((categories ?? []).map((c) => [c.id, c.icon ?? '📦'])), [categories]);
+  const catMap = useMemo(() => new Map((categories ?? []).map((c) => [c.id, c])), [categories]);
   const byId = useMemo(() => new Map((products ?? []).map((p) => [p.id, p])), [products]);
 
   // Solo líneas de productos que siguen existiendo y con stock; la cantidad se ajusta al stock actual
@@ -46,7 +53,7 @@ export function NewSale() {
     const q = normalize(query.trim());
     return (products ?? [])
       .filter((p) => p.current_stock > 0)
-      .filter((p) => !q || normalize(p.name).includes(q));
+      .filter((p) => !q || normalize(p.name).includes(q) || (!!p.barcode && p.barcode === cleanBarcode(query)));
   }, [products, query]);
 
   const inCart = (id: string) => cart.find((e) => e.productId === id)?.quantity ?? 0;
@@ -54,10 +61,37 @@ export function NewSale() {
   const add = (p: Product) => {
     setEntries((prev) => {
       const current = prev.find((e) => e.productId === p.id);
-      if (!current) return [...prev, { productId: p.id, quantity: Math.min(stepFor(p), p.current_stock), price: String(p.sale_price) }];
+      if (!current) {
+        const quantity = Math.min(stepFor(p), p.current_stock);
+        return [...prev, { productId: p.id, quantity, price: String(unitPriceFor(p, quantity)) }];
+      }
       const next = Math.min(current.quantity + stepFor(p), p.current_stock);
-      return prev.map((e) => (e.productId === p.id ? { ...e, quantity: next } : e));
+      // El precio por mayor se aplica solo al llegar a la cantidad mínima (si no se editó a mano)
+      return prev.map((e) =>
+        e.productId === p.id
+          ? { ...e, quantity: next, ...(e.manualPrice ? {} : { price: String(unitPriceFor(p, next)) }) }
+          : e
+      );
     });
+  };
+
+  /** Código escaneado (cámara o lector USB): agrega el producto al carrito. */
+  const handleCode = (code: string) => {
+    const p = findByBarcode(products ?? [], code);
+    if (!p) {
+      setScanMsg({ ok: false, text: `No hay un producto con el código ${cleanBarcode(code)}. Agrégalo en Editar producto.` });
+      return;
+    }
+    if (p.current_stock <= 0) {
+      setScanMsg({ ok: false, text: `${p.name} está agotado.` });
+      return;
+    }
+    if (inCart(p.id) >= p.current_stock) {
+      setScanMsg({ ok: false, text: `Ya agregaste todo el stock de ${p.name}.` });
+      return;
+    }
+    add(p);
+    setScanMsg({ ok: true, text: `Agregado: ${p.name}` });
   };
 
   const itemCount = cart.length;
@@ -91,17 +125,52 @@ export function NewSale() {
 
   return (
     <div className="space-y-4 pb-24">
-      <div className="relative">
-        <Search aria-hidden className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" />
-        <input
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Buscar producto para vender…"
-          aria-label="Buscar producto para vender"
-          className="min-h-touch w-full rounded-xl border-2 border-input bg-card pl-12 pr-4 text-lg placeholder:text-muted-foreground/70 focus-visible:border-fresco focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fresco/25"
-        />
+      <div className="flex gap-2">
+        <div className="relative flex-1">
+          <Search aria-hidden className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setScanMsg(null);
+            }}
+            // Un lector USB "teclea" el código y pulsa Enter: si coincide, se agrega directo
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return;
+              if (findByBarcode(products ?? [], query)) {
+                e.preventDefault();
+                handleCode(query);
+                setQuery('');
+              }
+            }}
+            placeholder="Buscar o escanear producto…"
+            aria-label="Buscar producto para vender o escribir su código de barras"
+            className="min-h-touch w-full rounded-xl border-2 border-input bg-card pl-12 pr-4 text-lg placeholder:text-muted-foreground/70 focus-visible:border-fresco focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fresco/25"
+          />
+        </div>
+        {scanSupported && (
+          <button
+            type="button"
+            onClick={() => setScanning(true)}
+            aria-label="Escanear código de barras con la cámara"
+            className="flex min-h-touch w-14 shrink-0 items-center justify-center rounded-xl border-2 border-input bg-card text-muted-foreground hover:border-fresco hover:text-fresco"
+          >
+            <ScanLine className="h-6 w-6" />
+          </button>
+        )}
       </div>
+      {scanMsg && (
+        <p
+          role="status"
+          className={cn(
+            'rounded-xl px-3 py-2 text-sm font-semibold',
+            scanMsg.ok ? 'bg-fresco/10 text-emerald-700 dark:text-emerald-300' : 'bg-atencion/10 text-atencion'
+          )}
+        >
+          {scanMsg.text}
+        </p>
+      )}
 
       {sellable.length === 0 ? (
         <p className="rounded-2xl bg-card py-10 text-center text-muted-foreground shadow-card">
@@ -128,7 +197,7 @@ export function NewSale() {
                     {formatQty(qty)}
                   </span>
                 )}
-                <span className="text-2xl">{(p.category_id && catIcon.get(p.category_id)) || '📦'}</span>
+                <ProductAvatar product={p} category={p.category_id ? catMap.get(p.category_id) : null} className="h-11 w-11 text-sm" />
                 <span className="w-full">
                   <span className="line-clamp-2 block font-bold leading-tight">{p.name}</span>
                   <span className="mt-1 flex items-center justify-between text-sm">
@@ -179,6 +248,15 @@ export function NewSale() {
         }}
       />
       <TicketDialog data={ticket} justSold onClose={() => setTicket(null)} />
+      <BarcodeScannerSheet
+        open={scanning}
+        title="Escanear para vender"
+        onClose={() => setScanning(false)}
+        onDetected={(code) => {
+          setScanning(false);
+          handleCode(code);
+        }}
+      />
     </div>
   );
 }

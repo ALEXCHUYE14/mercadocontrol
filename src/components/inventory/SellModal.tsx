@@ -10,6 +10,7 @@ import { ErrorNote } from '@/components/ui/feedback';
 import type { Product, SaleWithItems } from '@/types';
 import { formatPEN, formatQty, errorMessage, round2 } from '@/lib/utils';
 import { useSell } from '@/hooks/useProducts';
+import { hasWholesale, unitPriceFor } from '@/lib/logic/pricing';
 
 /**
  * Venta rápida de un producto. El cuerpo solo existe mientras el modal está abierto y
@@ -41,7 +42,14 @@ function SellModalBody({
   onSold: (sale: SaleWithItems) => void;
 }) {
   const [qty, setQty] = useState(() => Math.min(1, product.current_stock));
-  const [price, setPrice] = useState(() => String(product.sale_price));
+  const [price, setPrice] = useState(() => String(unitPriceFor(product, Math.min(1, product.current_stock))));
+  // Si la persona escribe el precio, ya no se ajusta solo con la cantidad (por mayor)
+  const [manualPrice, setManualPrice] = useState(false);
+  const changeQty = (q: number) => {
+    setQty(q);
+    if (!manualPrice) setPrice(String(unitPriceFor(product, q)));
+  };
+  const wholesaleApplied = hasWholesale(product) && !manualPrice && qty + 1e-9 >= product.wholesale_min_qty;
   const [error, setError] = useState<string | null>(null);
   const sell = useSell();
 
@@ -70,7 +78,7 @@ function SellModalBody({
           </p>
           <Stepper
             value={qty}
-            onChange={setQty}
+            onChange={changeQty}
             step={step}
             min={Math.min(step, product.current_stock)}
             max={product.current_stock}
@@ -86,10 +94,20 @@ function SellModalBody({
             min={0}
             step="0.01"
             value={price}
-            onChange={(e) => setPrice(e.target.value)}
+            onChange={(e) => {
+              setPrice(e.target.value);
+              setManualPrice(true);
+            }}
             aria-invalid={!validPrice}
           />
         </Field>
+        {hasWholesale(product) && (
+          <p className={wholesaleApplied ? 'text-sm font-bold text-fresco' : 'text-sm text-muted-foreground'}>
+            {wholesaleApplied
+              ? `Precio por mayor aplicado (${formatPEN(product.wholesale_price)} el ${product.unit})`
+              : `Por mayor: ${formatPEN(product.wholesale_price)} el ${product.unit} desde ${formatQty(product.wholesale_min_qty)} ${product.unit}`}
+          </p>
+        )}
 
         <div className="flex items-center justify-between rounded-2xl bg-fresco/10 p-4">
           <span className="text-sm font-semibold text-muted-foreground">Total venta</span>

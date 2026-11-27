@@ -2,9 +2,9 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { Cloud, CloudOff, RefreshCw, Settings, WifiOff } from 'lucide-react';
+import { AlertTriangle, Cloud, CloudOff, RefreshCw, Settings, WifiOff } from 'lucide-react';
 import { useAppStore } from '@/stores/useAppStore';
-import { drainQueue } from '@/lib/db/sync';
+import { SCHEMA_OUTDATED_KEY, drainQueue } from '@/lib/db/sync';
 import { db } from '@/lib/db/dexie';
 import { hasBackend } from '@/lib/supabase/client';
 import { useProfile } from '@/hooks/useSales';
@@ -16,6 +16,8 @@ export function TopBar() {
   const pending = useAppStore((s) => s.pendingSync);
   const setPending = useAppStore((s) => s.setPendingSync);
   const [busy, setBusy] = useState(false);
+  const [schemaOutdated, setSchemaOutdated] = useState(false);
+  const role = useAppStore((s) => s.role);
   const { user } = useAuth();
   const { data: profile } = useProfile();
   const initial = (profile?.stall_name || user?.stallName || user?.displayName || 'M').trim().charAt(0).toUpperCase();
@@ -26,6 +28,7 @@ export function TopBar() {
     const tick = async () => {
       try {
         setPending(await db().syncQueue.count());
+        setSchemaOutdated((await db().meta.get(SCHEMA_OUTDATED_KEY))?.value === true);
       } catch { /* noop */ }
     };
     void tick();
@@ -88,6 +91,14 @@ export function TopBar() {
           </Link>
         </div>
       </div>
+
+      {/* Hay datos nuevos esperando a que el servidor tenga la migración 0005 */}
+      {backend && online && schemaOutdated && pending > 0 && role === 'owner' && (
+        <div role="status" className="flex items-center justify-center gap-2 bg-atencion/15 px-4 py-1.5 text-center text-sm font-semibold text-atencion">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          Hay cambios guardados en este teléfono que esperan una actualización de la base de datos (migración 0005).
+        </div>
+      )}
 
       {/* Aviso offline persistente y claro */}
       {!online && (

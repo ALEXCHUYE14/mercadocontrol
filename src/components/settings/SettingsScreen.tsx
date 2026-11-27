@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Field, Input } from '@/components/ui/input';
 import { AppearanceCard } from '@/components/settings/AppearanceCard';
+import { CategoriesCard } from '@/components/settings/CategoriesCard';
 import { PaymentQrCard } from '@/components/settings/PaymentQrCard';
 import { PrinterCard } from '@/components/settings/PrinterCard';
 import { SecurityCard } from '@/components/settings/SecurityCard';
@@ -37,6 +38,7 @@ export function SettingsScreen() {
       ) : (
         <div className="space-y-5">
           <BusinessForm profile={profile ?? null} settings={settings} role={role} />
+          {can(role, 'manageCategories') && <CategoriesCard />}
           <PaymentQrCard />
           <PrinterCard />
           <AppearanceCard />

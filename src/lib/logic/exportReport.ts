@@ -70,6 +70,27 @@ export interface ReportMeta {
   rangeLabel: string;
   paymentLabel: string;
   generatedAt: string;
+  /**
+   * Opcional: gastos del período (solo el dueño). La ganancia neta se imprime solo si
+   * `showNet` (sin filtro por método de pago, para que sea comparable).
+   */
+  expenses?: { total: number; byCategory: { label: string; total: number; count: number }[]; showNet: boolean };
+}
+
+function expensesSection(
+  s: ReportSummary,
+  x: NonNullable<ReportMeta['expenses']>,
+  rows: (items: string[][]) => string
+): string {
+  const e = escapeHtml;
+  const net = Math.round((s.profit - x.total + Number.EPSILON) * 100) / 100;
+  return `<h2>Gastos del puesto</h2>
+<div class="kpis">
+  <div class="kpi">Gastos<b>${e(money(x.total))}</b></div>
+  ${x.showNet ? `<div class="kpi">Ganancia neta<b>${e(money(net))}</b><span class="muted">Ganancia bruta − gastos</span></div>` : ''}
+</div>
+${x.byCategory.length ? `<table><tr><th>Tipo de gasto</th><th class="n">Registros</th><th class="n">Total</th></tr>
+${rows(x.byCategory.map((c) => [c.label, String(c.count), money(c.total)]))}</table>` : '<p class="muted">Sin gastos registrados en el período.</p>'}`;
 }
 
 /** Reporte imprimible (A4) para "Guardar como PDF". Todo texto libre se escapa. */
@@ -109,6 +130,7 @@ ${rows(s.byProduct.slice(0, 25).map((p) => [p.name, `${p.quantity} ${p.unit}`, m
 <h2>Por vendedor</h2>
 <table><tr><th>Vendedor</th><th class="n">Ventas</th><th class="n">Total</th></tr>
 ${rows(s.bySeller.map((p) => [p.name, String(p.count), money(p.total)]))}</table>
+${meta.expenses ? expensesSection(s, meta.expenses, rows) : ''}
 ${s.voidedCount ? `<p class="muted">Ventas anuladas en el período (no incluidas): ${s.voidedCount}</p>` : ''}
 </body></html>`;
 }

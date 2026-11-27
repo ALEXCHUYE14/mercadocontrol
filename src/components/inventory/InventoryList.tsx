@@ -9,6 +9,7 @@ import { can } from '@/lib/auth/permissions';
 import { isLowStock } from '@/lib/logic/stock';
 import { useAppStore } from '@/stores/useAppStore';
 import { EditProductModal } from './EditProductModal';
+import { RestockModal } from './RestockModal';
 import { computeFreshness } from '@/lib/logic/freshness';
 import { loadDemoProducts } from '@/lib/db/seed';
 import { hasBackend } from '@/lib/supabase/client';
@@ -44,6 +45,7 @@ export function InventoryList({ limit }: { limit?: number }) {
   const role = useAppStore((s) => s.role);
   const lowDefault = settings?.lowStockDefault;
   const [editProduct, setEditProduct] = useState<Product | null>(null);
+  const [restockProduct, setRestockProduct] = useState<Product | null>(null);
   const [filter, setFilter] = useState<Filter>('todos');
   const [query, setQuery] = useState('');
   const [wasteProduct, setWasteProduct] = useState<Product | null>(null);
@@ -59,7 +61,8 @@ export function InventoryList({ limit }: { limit?: number }) {
     let list = (products ?? []).map((p) => ({ p, s: state(p) }));
     if (filter === 'bajo') list = list.filter((x) => isLowStock(x.p, lowDefault));
     else if (filter !== 'todos') list = list.filter((x) => x.s === filter);
-    if (q) list = list.filter((x) => normalize(x.p.name).includes(q));
+    const code = query.replace(/\s+/g, '');
+    if (q) list = list.filter((x) => normalize(x.p.name).includes(q) || (!!x.p.barcode && x.p.barcode === code));
     list.sort((a, b) => ORDER[a.s] - ORDER[b.s]);
     const out = list.map((x) => x.p);
     return limit ? out.slice(0, limit) : out;
@@ -154,6 +157,7 @@ export function InventoryList({ limit }: { limit?: number }) {
               onWaste={setWasteProduct}
               onSell={setSellProduct}
               onEdit={can(role, 'editInventory') ? setEditProduct : undefined}
+              onRestock={can(role, 'editInventory') ? setRestockProduct : undefined}
               lowStock={isLowStock(p, lowDefault)}
               canWaste={can(role, 'waste')}
               canSell={can(role, 'sell')}
@@ -173,6 +177,7 @@ export function InventoryList({ limit }: { limit?: number }) {
         }}
       />
       <EditProductModal product={editProduct} open={!!editProduct} onClose={() => setEditProduct(null)} />
+      <RestockModal product={restockProduct} open={!!restockProduct} onClose={() => setRestockProduct(null)} />
       <TicketDialog data={ticket} justSold onClose={() => setTicket(null)} />
     </div>
   );

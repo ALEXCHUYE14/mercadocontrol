@@ -25,14 +25,14 @@ export function fitWithin(width: number, height: number, max: number): { width: 
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
-interface Loaded {
+export interface Loaded {
   source: CanvasImageSource;
   width: number;
   height: number;
   release: () => void;
 }
 
-async function loadImage(file: File): Promise<Loaded> {
+export async function loadImage(file: File): Promise<Loaded> {
   if (typeof createImageBitmap === 'function') {
     try {
       const bmp = await createImageBitmap(file);

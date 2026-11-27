@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { BarChart3, FileSpreadsheet, FileText, Percent, Receipt, TrendingUp, Wallet } from 'lucide-react';
+import { BarChart3, FileSpreadsheet, FileText, Percent, PiggyBank, Receipt, TrendingUp, Wallet, WalletCards } from 'lucide-react';
 import { PageHeader, EmptyState, ErrorNote, Spinner } from '@/components/ui/feedback';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -9,6 +9,10 @@ import { Field, Input } from '@/components/ui/input';
 import { MetricCard } from '@/components/dashboard/MetricCard';
 import { WeekChart } from '@/components/dashboard/WeekChart';
 import { useSalesRange, useTicketBusiness } from '@/hooks/useSales';
+import { useExpensesRange } from '@/hooks/useExpenses';
+import { expenseLabel, expensesByCategory, netProfit, sumExpenses } from '@/lib/logic/expenses';
+import { can } from '@/lib/auth/permissions';
+import { useAppStore } from '@/stores/useAppStore';
 import {
   MAX_RANGE_DAYS,
   PRESET_LABELS,
@@ -44,6 +48,10 @@ export function ReportsScreen() {
   );
   const range = resolved.ok ? resolved.range : null;
   const { data: rows, isLoading } = useSalesRange(range?.from ?? null, range?.to ?? null);
+  const role = useAppStore((s) => s.role);
+  const showExpenses = can(role, 'expenses');
+  const { data: expenseRows } = useExpensesRange(range?.from ?? null, range?.to ?? null, showExpenses);
+  const expensesTotal = useMemo(() => sumExpenses(expenseRows ?? []), [expenseRows]);
 
   const filtered = useMemo(() => filterSales(rows ?? [], { payment, includeVoided: true }), [rows, payment]);
   const summary = useMemo(() => summarize(filtered), [filtered]);
@@ -80,6 +88,19 @@ export function ReportsScreen() {
           rangeLabel: range.label,
           paymentLabel: payLabel,
           generatedAt: new Date().toLocaleString('es-PE'),
+          ...(showExpenses
+            ? {
+                expenses: {
+                  total: expensesTotal,
+                  byCategory: expensesByCategory(expenseRows ?? []).map((c) => ({
+                    label: expenseLabel(c.category),
+                    total: c.total,
+                    count: c.count,
+                  })),
+                  showNet: payment === 'todos',
+                },
+              }
+            : {}),
         })
       );
     } catch (err) {
@@ -170,6 +191,19 @@ export function ReportsScreen() {
             <MetricCard label="Descuentos" value={formatPEN(summary.discounts)} icon={Percent} tone="alerta" />
             <MetricCard label="Vendido a crédito" value={formatPEN(summary.onCredit)} icon={Wallet} tone="bosque" />
             <MetricCard label="Anuladas" value={String(summary.voidedCount)} icon={Receipt} tone="alerta" hint="No suman a los totales" />
+            {showExpenses && (
+              <MetricCard label="Gastos del puesto" value={formatPEN(expensesTotal)} icon={WalletCards} tone="alerta" hint="Alquiler, flete, bolsas…" />
+            )}
+            {/* La ganancia neta solo tiene sentido con todas las ventas (sin filtrar por método de pago) */}
+            {showExpenses && payment === 'todos' && (
+              <MetricCard
+                label="Ganancia neta"
+                value={formatPEN(netProfit(summary.profit, expensesTotal))}
+                icon={PiggyBank}
+                tone={netProfit(summary.profit, expensesTotal) < 0 ? 'alerta' : 'fresco'}
+                hint="Ganancia bruta − gastos"
+              />
+            )}
           </div>
 
           <Card>

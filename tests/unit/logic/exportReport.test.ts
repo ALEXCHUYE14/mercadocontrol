@@ -123,4 +123,17 @@ describe('buildReportHtml', () => {
     expect(html).toContain('&lt;b&gt;X&lt;/b&gt;');
     expect(html).not.toContain('<b>X</b>');
   });
+  it('incluye gastos y ganancia neta solo si se envían', () => {
+    const meta = { businessName: 'P', rangeLabel: 'r', paymentLabel: 'Todos', generatedAt: 'ahora' };
+    expect(buildReportHtml(summarize(rows), meta)).not.toContain('Gastos del puesto');
+    const html = buildReportHtml(summarize(rows), {
+      ...meta,
+      expenses: { total: 15, byCategory: [{ label: '<i>Flete</i>', total: 15, count: 1 }], showNet: true },
+    });
+    expect(html).toContain('Gastos del puesto');
+    expect(html).toContain('Ganancia neta');
+    expect(html).toContain('&lt;i&gt;Flete&lt;/i&gt;');
+    const noNet = buildReportHtml(summarize(rows), { ...meta, expenses: { total: 15, byCategory: [], showNet: false } });
+    expect(noNet).not.toContain('Ganancia neta');
+  });
 });

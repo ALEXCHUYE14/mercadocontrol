@@ -87,6 +87,31 @@ describe('updateProduct', () => {
     await expect(updateProduct(p.id, { name: 'x', category_id: null, sale_price: -1, min_stock: 0 })).rejects.toThrow();
   });
 
+  it('la foto solo viaja al servidor si cambió, y se valida', async () => {
+    const JPG = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+    const p = await addProduct({ name: 'Palta', category_id: null, unit: 'kg', quantity: 1, unit_cost: 4, sale_price: 7, photo_url: JPG });
+    expect(p.photo_url).toBe(JPG);
+    await db().syncQueue.clear();
+    await updateProduct(p.id, { name: 'Palta', category_id: null, sale_price: 7, min_stock: 0, photo_url: JPG });
+    expect(Object.keys((await db().syncQueue.toArray())[0].payload)).not.toContain('photo_url');
+    await db().syncQueue.clear();
+    await updateProduct(p.id, { name: 'Palta', category_id: null, sale_price: 7, min_stock: 0, photo_url: null });
+    expect((await db().syncQueue.toArray())[0].payload).toMatchObject({ photo_url: null });
+    await expect(
+      updateProduct(p.id, { name: 'Palta', category_id: null, sale_price: 7, min_stock: 0, photo_url: 'javascript:alert(1)' })
+    ).rejects.toThrow(/foto/i);
+    await expect(
+      addProduct({ name: 'x', category_id: null, unit: 'kg', quantity: 1, unit_cost: 1, sale_price: 1, photo_url: 'https://x/y.png' })
+    ).rejects.toThrow(/foto/i);
+  });
+
+  it('un valor de foto antiguo inválido no impide editar otros datos', async () => {
+    const p = await addProduct({ name: 'Palta', category_id: null, unit: 'kg', quantity: 1, unit_cost: 4, sale_price: 7 });
+    await db().products.update(p.id, { photo_url: 'https://antiguo/foto.png' });
+    const u = await updateProduct(p.id, { name: 'Palta', category_id: null, sale_price: 8, min_stock: 0, photo_url: 'https://antiguo/foto.png' });
+    expect(u.sale_price).toBe(8);
+  });
+
   it('un producto de otro dueño no se puede editar', async () => {
     const p = await addProduct({ name: 'x', category_id: null, unit: 'kg', quantity: 1, unit_cost: 1, sale_price: 1 });
     await db().products.update(p.id, { owner_id: 'otro-dueño' });

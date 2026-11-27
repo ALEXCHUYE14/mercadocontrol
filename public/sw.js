@@ -10,11 +10,11 @@
  *    Dexie vacíe su cola de mutaciones hacia Supabase.
  */
 
-const VERSION = 'v1.3.1';
+const VERSION = 'v1.4.0';
 const APP_SHELL = `mc-shell-${VERSION}`;
 const STATIC = `mc-static-${VERSION}`;
 
-const SHELL_URLS = ['/', '/login', '/inventario', '/ventas', '/fiados', '/mermas', '/cierre', '/remates', '/reportes', '/ajustes', '/img/portada.jpg', '/manifest.json'];
+const SHELL_URLS = ['/', '/login', '/inventario', '/ventas', '/fiados', '/mermas', '/cierre', '/remates', '/reportes', '/ajustes', '/proveedores', '/gastos', '/img/portada.jpg', '/img/mercado-fondo.jpg', '/manifest.json'];
 const NAVIGATION_TIMEOUT_MS = 4000;
 
 self.addEventListener('install', (event) => {

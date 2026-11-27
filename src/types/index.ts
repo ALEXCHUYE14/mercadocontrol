@@ -69,6 +69,71 @@ export interface Product {
   is_active: boolean;
   created_at: string;
   updated_at: string;
+  // --- Opcionales (migración 0005). Solo existen si la persona los configuró: así un
+  //     producto sin ellos se sube igual a un servidor que aún no tiene esas columnas.
+  /** Código de barras (EAN/UPC/Code128…), único por dueño entre productos activos */
+  barcode?: string | null;
+  /** Precio por mayor: se aplica desde `wholesale_min_qty` unidades */
+  wholesale_price?: number | null;
+  wholesale_min_qty?: number | null;
+}
+
+// --- Proveedores, compras y gastos (migración 0005) ---
+export interface Supplier {
+  id: string;
+  owner_id: string;
+  name: string;
+  phone: string | null;
+  note: string | null;
+  created_at: string;
+}
+
+/** Compra a un proveedor (una línea por producto). La deuda se calcula, no se guarda. */
+export interface Purchase {
+  id: string;
+  owner_id: string;
+  supplier_id: string | null;
+  /** null si el producto se eliminó después; el nombre queda como respaldo */
+  product_id: string | null;
+  product_name: string;
+  unit: UnitMeasure;
+  quantity: number;
+  unit_cost: number;
+  total: number;
+  /** Lo que se pagó al momento de la compra (el resto queda como deuda) */
+  amount_paid: number;
+  note: string | null;
+  created_at: string;
+}
+
+export interface SupplierPayment {
+  id: string;
+  owner_id: string;
+  supplier_id: string;
+  amount: number;
+  payment_method: CashMethod;
+  note: string | null;
+  created_at: string;
+}
+
+export type ExpenseCategory =
+  | 'alquiler'
+  | 'transporte'
+  | 'empaques'
+  | 'estiba'
+  | 'servicios'
+  | 'personal'
+  | 'otro';
+
+export interface Expense {
+  id: string;
+  owner_id: string;
+  category: ExpenseCategory;
+  amount: number;
+  payment_method: CashMethod;
+  note: string | null;
+  /** Fecha del gasto (la persona puede registrarlo días después) */
+  created_at: string;
 }
 
 export interface InventoryLog {
@@ -206,7 +271,12 @@ export type SyncEntity =
   | 'sales'
   | 'sale_items'
   | 'customers'
-  | 'credit_payments';
+  | 'credit_payments'
+  | 'categories'
+  | 'suppliers'
+  | 'purchases'
+  | 'supplier_payments'
+  | 'expenses';
 export type SyncOp = 'insert' | 'update' | 'delete';
 
 export interface SyncMutation {

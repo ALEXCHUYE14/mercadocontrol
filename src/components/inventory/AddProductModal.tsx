@@ -1,15 +1,31 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Mic, MicOff, Plus } from 'lucide-react';
+import { AlertTriangle, Check, Mic, MicOff, Plus } from 'lucide-react';
 import { Sheet } from '@/components/ui/sheet';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import { BulkPurchaseFields } from '@/components/inventory/BulkPurchaseFields';
+import { BarcodeField } from '@/components/inventory/BarcodeField';
+import { parseBarcodeInput } from '@/lib/logic/barcode';
+import { EMPTY_WHOLESALE, WholesaleFields, resolveWholesale, type WholesaleDraft } from '@/components/inventory/WholesaleFields';
+import { CategoryPicker } from '@/components/inventory/CategoryPicker';
+import {
+  EMPTY_SUPPLIER,
+  SupplierPurchaseFields,
+  toPurchaseInput,
+  type SupplierDraft,
+} from '@/components/suppliers/SupplierPurchaseFields';
+import { can } from '@/lib/auth/permissions';
+import { useAppStore } from '@/stores/useAppStore';
+import { ProductPhotoField } from '@/components/inventory/ProductPhotoField';
 import { useAddProduct, useCategories } from '@/hooks/useProducts';
 import { useSpeechInput } from '@/hooks/useSpeechInput';
 import { parseVoiceCommand } from '@/lib/logic/voiceParser';
+import { EMPTY_BULK, resolveBulk, type BulkDraft } from '@/lib/logic/purchase';
+import { Segmented } from '@/components/ui/feedback';
 import type { UnitMeasure } from '@/types';
-import { cn, errorMessage } from '@/lib/utils';
+import { cn, errorMessage, formatPEN } from '@/lib/utils';
 
 const UNITS: UnitMeasure[] = ['kg', 'unidad', 'atado', 'saco', 'caja', 'docena', 'litro', 'bandeja'];
 
@@ -27,6 +43,13 @@ export function AddProductModal({ open, onClose }: { open: boolean; onClose: () 
   const [costEdit, setCostEdit] = useState<string | null>(null);
   const [price, setPrice] = useState('');
   const [minStockText, setMinStockText] = useState('');
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [buyMode, setBuyMode] = useState<'unidad' | 'bulto'>('unidad');
+  const [bulk, setBulk] = useState<BulkDraft>(EMPTY_BULK);
+  const [supplier, setSupplier] = useState<SupplierDraft>(EMPTY_SUPPLIER);
+  const [wholesale, setWholesale] = useState<WholesaleDraft>(EMPTY_WHOLESALE);
+  const [barcodeText, setBarcodeText] = useState('');
+  const role = useAppStore((s) => s.role);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -47,12 +70,13 @@ export function AddProductModal({ open, onClose }: { open: boolean; onClose: () 
   // Un dictado nuevo reemplaza lo anterior (incluidas las ediciones manuales previas)
   const startDictation = () => {
     setNameEdit(null); setUnitEdit(null); setQtyEdit(null); setCostEdit(null);
+    setBuyMode('unidad'); // el dictado llena cantidad y costo por unidad
     speech.start();
   };
 
   const reset = () => {
     setNameEdit(null); setCategoryId(null); setUnitEdit(null);
-    setQtyEdit(null); setCostEdit(null); setPrice(''); setMinStockText(''); setDone(false); setError(null);
+    setQtyEdit(null); setCostEdit(null); setPrice(''); setMinStockText(''); setPhoto(null); setBuyMode('unidad'); setBulk(EMPTY_BULK); setSupplier(EMPTY_SUPPLIER); setWholesale(EMPTY_WHOLESALE); setBarcodeText(''); setDone(false); setError(null);
     speech.reset();
   };
   const handleClose = () => {
@@ -62,10 +86,26 @@ export function AddProductModal({ open, onClose }: { open: boolean; onClose: () 
     onClose();
   };
 
-  const qtyNum = parseFloat(qty);
-  const costNum = parseFloat(cost);
+  // Por bulto, cantidad y costo salen de la conversión (2 sacos x 50 kg -> 100 kg)
+  const bulkResolved = buyMode === 'bulto' ? resolveBulk(bulk) : null;
+  const qtyNum = buyMode === 'bulto' ? (bulkResolved?.quantity ?? NaN) : parseFloat(qty);
+  const costNum = buyMode === 'bulto' ? (bulkResolved?.unitCost ?? NaN) : parseFloat(cost);
   const priceNum = parseFloat(price);
-  const canSave = name.trim().length > 0 && qtyNum > 0 && costNum >= 0;
+  // Total real de la compra: por bulto es lo pagado por los sacos (evita redondeos del costo unitario)
+  const purchaseTotal =
+    buyMode === 'bulto'
+      ? (bulkResolved?.total ?? null)
+      : qtyNum > 0 && costNum >= 0
+        ? Math.round(qtyNum * costNum * 100) / 100
+        : null;
+  const purchase = toPurchaseInput(supplier, purchaseTotal);
+  const salePrice = priceNum >= 0 ? priceNum : Number.isFinite(costNum) ? Math.round(costNum * 1.3 * 100) / 100 : null;
+  const wholesaleResult = resolveWholesale(wholesale, salePrice);
+  const barcode = parseBarcodeInput(barcodeText);
+  const canSave =
+    name.trim().length > 0 && qtyNum > 0 && costNum >= 0 && purchase.ok && wholesaleResult.ok && barcode.ok;
+  // Aviso (no bloquea: un remate puede ir por debajo del costo a propósito)
+  const belowCost = priceNum >= 0 && costNum > 0 && priceNum < costNum;
 
   const save = async () => {
     if (!canSave || addProduct.isPending) return;
@@ -80,6 +120,12 @@ export function AddProductModal({ open, onClose }: { open: boolean; onClose: () 
         // Sin precio de venta se sugiere un margen del 30% sobre el costo
         sale_price: priceNum >= 0 ? priceNum : Math.round(costNum * 1.3 * 100) / 100,
         min_stock: parseFloat(minStockText) >= 0 ? parseFloat(minStockText) : 0,
+        photo_url: photo,
+        purchase: purchase.ok ? purchase.purchase : null,
+        ...(barcode.ok && barcode.value ? { barcode: barcode.value } : {}),
+        ...(wholesaleResult.ok && wholesaleResult.wholesale_price !== null
+          ? { wholesale_price: wholesaleResult.wholesale_price, wholesale_min_qty: wholesaleResult.wholesale_min_qty }
+          : {}),
         source: speech.transcript ? 'voz' : 'manual',
       });
       setDone(true);
@@ -129,25 +175,11 @@ export function AddProductModal({ open, onClose }: { open: boolean; onClose: () 
             />
           </div>
 
-          {/* Categorías en mosaico */}
-          <div>
-            <label className="mb-1 block text-sm font-semibold text-muted-foreground">Categoría</label>
-            <div className="flex flex-wrap gap-2">
-              {categories?.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setCategoryId(categoryId === c.id ? null : c.id)}
-                  className={cn(
-                    'flex min-h-[48px] items-center gap-1 rounded-full border-2 px-3 font-semibold active:scale-95',
-                    categoryId === c.id ? 'border-fresco bg-fresco/10 text-fresco' : 'border-border'
-                  )}
-                >
-                  <span>{c.icon}</span> {c.name}
-                </button>
-              ))}
-            </div>
-          </div>
+          <CategoryPicker categories={categories} value={categoryId} onChange={setCategoryId} />
+
+          <ProductPhotoField value={photo} onChange={setPhoto} name={name} />
+
+          <BarcodeField id="add-barcode" value={barcodeText} onChange={setBarcodeText} />
 
           {/* Unidad */}
           <div>
@@ -169,7 +201,24 @@ export function AddProductModal({ open, onClose }: { open: boolean; onClose: () 
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div>
+            <p className="mb-1.5 text-sm font-semibold text-muted-foreground">¿Cómo lo compraste?</p>
+            <Segmented<'unidad' | 'bulto'>
+              label="Forma de compra"
+              value={buyMode}
+              onChange={setBuyMode}
+              options={[
+                { value: 'unidad', label: `Por ${unit}` },
+                { value: 'bulto', label: 'Por saco o caja' },
+              ]}
+            />
+          </div>
+
+          {buyMode === 'bulto' && <BulkPurchaseFields value={bulk} onChange={setBulk} unit={unit} idPrefix="add-bulk" />}
+
+          <div className={cn('grid gap-3', buyMode === 'bulto' ? 'grid-cols-1' : 'grid-cols-3')}>
+            {buyMode === 'unidad' && (
+            <>
             <div>
               <label className="mb-1 block text-sm font-semibold text-muted-foreground">Cantidad</label>
               <Input type="number" inputMode="decimal" min={0} step="any" value={qty} onChange={(e) => setQtyEdit(e.target.value)} placeholder="0" />
@@ -178,11 +227,31 @@ export function AddProductModal({ open, onClose }: { open: boolean; onClose: () 
               <label className="mb-1 block text-sm font-semibold text-muted-foreground">Costo/u</label>
               <Input type="number" inputMode="decimal" min={0} step="any" value={cost} onChange={(e) => setCostEdit(e.target.value)} placeholder="S/" />
             </div>
+            </>
+            )}
             <div>
-              <label className="mb-1 block text-sm font-semibold text-muted-foreground">Venta/u</label>
+              <label className="mb-1 block text-sm font-semibold text-muted-foreground">
+                {buyMode === 'bulto' ? `Precio de venta por ${unit}` : 'Venta/u'}
+              </label>
               <Input type="number" inputMode="decimal" min={0} step="any" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="S/" />
             </div>
           </div>
+
+          <WholesaleFields value={wholesale} onChange={setWholesale} unit={unit} result={wholesaleResult} idPrefix="add-wholesale" />
+
+          {can(role, 'suppliers') && (
+            <SupplierPurchaseFields value={supplier} onChange={setSupplier} total={purchaseTotal} />
+          )}
+          {!purchase.ok && supplier.supplierId && purchaseTotal !== null && (
+            <p role="alert" className="text-sm font-semibold text-alerta">{purchase.error}</p>
+          )}
+
+          {belowCost && (
+            <p role="status" className="flex items-start gap-2 rounded-xl bg-atencion/10 px-3 py-2 text-sm font-semibold text-atencion">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              Vendes por debajo del costo: pierdes {formatPEN(costNum - priceNum)} por {unit}. Revisa si el costo es por {unit} y no por saco o caja.
+            </p>
+          )}
 
           <div>
             <label className="mb-1 block text-sm font-semibold text-muted-foreground">

@@ -28,6 +28,9 @@ import { isLowStock } from '@/lib/logic/stock';
 import { checkoutSale, getSalesSince } from '@/lib/db/sales';
 import { requestSync } from '@/lib/db/sync';
 import { computeFreshness } from '@/lib/logic/freshness';
+import { isValidProductPhoto } from '@/lib/media/productPhoto';
+import { cleanBarcode, isValidBarcode } from '@/lib/logic/barcode';
+import { recordPurchaseTx, type PurchaseInput } from '@/lib/db/suppliers';
 import { inventoryValue, weightedAvgCost } from '@/lib/logic/pricing';
 import { round2, round3, uuid } from '@/lib/utils';
 import {
@@ -43,6 +46,46 @@ import {
 } from '@/types';
 
 const STOCK_EPS = 1e-6;
+
+/**
+ * Precio por mayor: o no hay (ambos null) o hay precio >= 0 y cantidad mínima > 0.
+ * Devuelve los valores normalizados para guardar.
+ */
+function normalizeWholesale(
+  price: number | null | undefined,
+  minQty: number | null | undefined
+): { wholesale_price: number | null; wholesale_min_qty: number | null } {
+  const none = price == null && minQty == null;
+  if (none) return { wholesale_price: null, wholesale_min_qty: null };
+  if (price == null || minQty == null) throw new Error('Para el precio por mayor completa el precio y la cantidad mínima');
+  assertNonNegative(price, 'El precio por mayor');
+  assertPositive(minQty, 'La cantidad mínima por mayor');
+  return { wholesale_price: round2(price), wholesale_min_qty: round3(minQty) };
+}
+
+/** Código de barras normalizado (o null). Lanza si el formato no es válido. */
+function normalizeBarcode(code: string | null | undefined): string | null {
+  if (code == null) return null;
+  const clean = cleanBarcode(code);
+  if (!clean) return null;
+  if (!isValidBarcode(clean)) throw new Error('El código de barras no es válido');
+  return clean;
+}
+
+/** Un código de barras solo puede pertenecer a un producto activo del dueño. Usar dentro de la transacción. */
+async function assertBarcodeFree(owner: string, code: string, exceptId?: string): Promise<void> {
+  const clash = (await db().products.where('barcode').equals(code).toArray()).find(
+    (p) => p.owner_id === owner && p.is_active && p.id !== exceptId
+  );
+  if (clash) throw new Error(`Ese código ya es de «${clash.name}»`);
+}
+
+/** Solo se aceptan fotos procesadas por la app (data URL de imagen y tamaño acotado). */
+function assertPhoto(photo: string | null | undefined): void {
+  if (photo != null && !isValidProductPhoto(photo)) {
+    throw new Error('La foto no es válida. Vuelve a tomarla');
+  }
+}
 
 /** Clasifica un producto con el semáforo "en vivo" (no confía en el valor guardado). */
 function liveFreshness(p: Product, cats: Map<string, Category>) {
@@ -91,6 +134,13 @@ export interface NewProductInput {
   expires_at?: string | null;
   photo_url?: string | null;
   source?: string;       // 'manual' | 'voz' | 'foto_ia'
+  /** Opcional: registra la compra a un proveedor (con su deuda si no se pagó todo) */
+  purchase?: PurchaseInput | null;
+  /** Opcional: precio por mayor desde cierta cantidad */
+  wholesale_price?: number | null;
+  wholesale_min_qty?: number | null;
+  /** Opcional: código de barras (único entre productos activos) */
+  barcode?: string | null;
 }
 
 /** Alta de un producto/lote + su log de entrada. */
@@ -102,16 +152,21 @@ export async function addProduct(input: NewProductInput): Promise<Product> {
   assertNonNegative(input.sale_price, 'El precio de venta');
   const minStock = input.min_stock ?? 0;
   assertNonNegative(minStock, 'El stock mínimo');
+  assertPhoto(input.photo_url);
+  const wholesale = normalizeWholesale(input.wholesale_price, input.wholesale_min_qty);
+  const barcode = normalizeBarcode(input.barcode);
 
   const quantity = round3(input.quantity);
   let product!: Product;
 
   await db().transaction(
     'rw',
-    [db().meta, db().categories, db().products, db().inventory_logs, db().syncQueue],
+    [db().meta, db().categories, db().products, db().inventory_logs, db().suppliers, db().purchases, db().syncQueue],
     async () => {
       await assertCan('editInventory');
+      if (input.purchase) await assertCan('suppliers');
       const owner = await currentOwnerId();
+      if (barcode) await assertBarcodeFree(owner, barcode);
       const cat = input.category_id ? await db().categories.get(input.category_id) : undefined;
       const now = nowISO();
 
@@ -135,6 +190,10 @@ export async function addProduct(input: NewProductInput): Promise<Product> {
         created_at: now,
         updated_at: now,
       };
+      // Los campos opcionales solo se incluyen si se usan: así un producto común se sube
+      // igual a un servidor que todavía no tiene esas columnas (migración 0005).
+      if (wholesale.wholesale_price !== null) Object.assign(product, wholesale);
+      if (barcode) product.barcode = barcode;
       product.freshness = computeFreshness(product, cat).state;
 
       const log: InventoryLog = {
@@ -155,6 +214,8 @@ export async function addProduct(input: NewProductInput): Promise<Product> {
       // subir también la "entrada" haría que el trigger del servidor lo sume otra vez.
       await db().inventory_logs.put(log);
       await enqueue('products', 'insert', product);
+      // La compra va DESPUÉS del producto en la cola (su FK apunta al producto)
+      if (input.purchase) await recordPurchaseTx(owner, product, quantity, input.unit_cost, input.purchase);
     }
   );
   requestSync();
@@ -165,7 +226,8 @@ export async function addProduct(input: NewProductInput): Promise<Product> {
 export async function restockProduct(
   productId: string,
   quantity: number,
-  unitCost: number
+  unitCost: number,
+  purchase?: PurchaseInput | null
 ): Promise<void> {
   assertPositive(quantity, 'La cantidad');
   assertNonNegative(unitCost, 'El costo');
@@ -173,12 +235,13 @@ export async function restockProduct(
 
   await db().transaction(
     'rw',
-    [db().meta, db().products, db().inventory_logs, db().syncQueue],
+    [db().meta, db().products, db().inventory_logs, db().suppliers, db().purchases, db().syncQueue],
     async () => {
       await assertCan('editInventory');
+      if (purchase) await assertCan('suppliers');
       const owner = await currentOwnerId();
       const p = await db().products.get(productId);
-      if (!p) throw new Error('Producto no encontrado');
+      if (!p || p.owner_id !== owner) throw new Error('Producto no encontrado');
       const now = nowISO();
 
       const updated: Product = {
@@ -204,6 +267,7 @@ export async function restockProduct(
       await db().products.put(updated);
       await db().inventory_logs.put(log);
       await enqueue('inventory_logs', 'insert', log); // el trigger del servidor actualiza stock/PPC
+      if (purchase) await recordPurchaseTx(owner, p, qty, unitCost, purchase);
     }
   );
   requestSync();
@@ -214,6 +278,13 @@ export interface ProductPatch {
   category_id: string | null;
   sale_price: number;
   min_stock: number;
+  /** undefined = no tocar la foto; null = quitarla; string = nueva foto */
+  photo_url?: string | null;
+  /** undefined = no tocar; ambos null = quitar el precio por mayor */
+  wholesale_price?: number | null;
+  wholesale_min_qty?: number | null;
+  /** undefined = no tocar; null o '' = quitar el código */
+  barcode?: string | null;
 }
 
 /**
@@ -232,12 +303,31 @@ export async function updateProduct(productId: string, patch: ProductPatch): Pro
     const owner = await currentOwnerId();
     const p = await db().products.get(productId);
     if (!p || p.owner_id !== owner) throw new Error('Producto no encontrado');
-    const fields = {
+    const fields: Partial<Product> = {
       name,
       category_id: patch.category_id,
       sale_price: patch.sale_price,
       min_stock: round3(patch.min_stock),
     };
+    // La foto pesa: solo viaja al servidor si realmente cambió
+    if (patch.photo_url !== undefined && patch.photo_url !== (p.photo_url ?? null)) {
+      assertPhoto(patch.photo_url); // se valida solo lo nuevo: un valor antiguo no bloquea otros cambios
+      fields.photo_url = patch.photo_url;
+    }
+    // Precio por mayor: solo viaja si cambió (si nunca se usó, el servidor no necesita la columna)
+    if (patch.wholesale_price !== undefined || patch.wholesale_min_qty !== undefined) {
+      const w = normalizeWholesale(patch.wholesale_price, patch.wholesale_min_qty);
+      if (w.wholesale_price !== (p.wholesale_price ?? null) || w.wholesale_min_qty !== (p.wholesale_min_qty ?? null)) {
+        Object.assign(fields, w);
+      }
+    }
+    if (patch.barcode !== undefined) {
+      const code = normalizeBarcode(patch.barcode);
+      if (code !== (p.barcode ?? null)) {
+        if (code) await assertBarcodeFree(owner, code, p.id);
+        fields.barcode = code;
+      }
+    }
     updated = { ...p, ...fields, updated_at: nowISO() };
     await db().products.put(updated);
     await enqueue('products', 'update', { id: p.id, owner_id: owner, ...fields });

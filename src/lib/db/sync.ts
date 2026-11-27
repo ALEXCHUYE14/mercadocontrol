@@ -20,6 +20,41 @@ const MAX_TRIES = 6;
 const PAGE_SIZE = 1000;
 let syncing = false;
 
+// ---------------------------------------------------------------------------
+// Compatibilidad con el esquema del servidor (migración 0005)
+// Si la persona aún no ejecutó la migración, subir una tabla/columna nueva fallaría
+// y, tras MAX_TRIES, esa mutación se saltaría y desordenaría los datos. En su lugar,
+// la cola ESPERA (sin gastar intentos) hasta que el servidor esté actualizado.
+// ---------------------------------------------------------------------------
+const SCHEMA5_ENTITIES = new Set<string>(['suppliers', 'purchases', 'supplier_payments', 'expenses']);
+const SCHEMA5_PRODUCT_FIELDS = ['barcode', 'wholesale_price', 'wholesale_min_qty'];
+export const SCHEMA_OUTDATED_KEY = 'schema_outdated';
+
+/** ¿Esta mutación necesita la migración 0005 en el servidor? (PURO, exportado para pruebas) */
+export function needsSchema5(item: Pick<SyncMutation, 'entity' | 'payload'>): boolean {
+  if (SCHEMA5_ENTITIES.has(item.entity)) return true;
+  if (item.entity === 'products') {
+    return SCHEMA5_PRODUCT_FIELDS.some((f) => Object.prototype.hasOwnProperty.call(item.payload, f));
+  }
+  return false;
+}
+
+let schema5Ready = false; // una vez confirmado, no se vuelve a consultar en esta sesión
+
+async function serverHasSchema5(sb: SupabaseClient): Promise<boolean> {
+  if (schema5Ready) return true;
+  try {
+    const { error } = await sb.from('expenses').select('id', { head: true, count: 'exact' }).limit(1);
+    if (!error) {
+      const cols = await sb.from('products').select('barcode, wholesale_price, wholesale_min_qty').limit(1);
+      if (!cols.error) schema5Ready = true;
+    }
+  } catch {
+    /* sin red: se reintenta en la próxima sincronización */
+  }
+  return schema5Ready;
+}
+
 type BackgroundSyncRegistration = ServiceWorkerRegistration & {
   sync?: { register: (tag: string) => Promise<void> };
 };
@@ -58,9 +93,14 @@ export async function drainQueue(): Promise<{ pushed: number; pending: number }>
     const allowedOwners = new Set<unknown>([userId, ownerMeta?.value]);
 
     const items = await db().syncQueue.orderBy('createdAt').toArray();
+    let outdated = false;
     for (const item of items) {
       if (item.tries >= MAX_TRIES) continue;              // inspección manual
       if (!allowedOwners.has(ownerOf(item))) continue;    // datos de otro dueño/demo local
+      if (needsSchema5(item) && !(await serverHasSchema5(sb))) {
+        outdated = true;
+        break; // espera la migración sin gastar intentos ni saltarse el orden
+      }
 
       try {
         await pushOne(sb, item);
@@ -76,6 +116,7 @@ export async function drainQueue(): Promise<{ pushed: number; pending: number }>
         break; // respeta el orden: los siguientes pueden depender de este
       }
     }
+    await db().meta.put({ key: SCHEMA_OUTDATED_KEY, value: outdated });
   } finally {
     syncing = false;
   }
@@ -149,10 +190,19 @@ async function pullCategories(sb: SupabaseClient): Promise<void> {
   );
 
   await db().transaction('rw', [db().categories, db().products, db().syncQueue], async () => {
-    const stale = (await db().categories.toArray()).filter(
-      (c) => c.owner_id === null && !serverIds.has(c.id)
+    // Categorías propias con cambios aún sin subir (creadas, editadas o eliminadas sin
+    // conexión): la versión del servidor está desactualizada y no debe pisarlas.
+    const pendingIds = new Set(
+      (await db().syncQueue.where('entity').equals('categories').toArray()).map((q) => q.payload.id as string)
     );
-    const remap = new Map(stale.map((c) => [c.id, serverByName.get(c.name.toLowerCase()) ?? null]));
+    // Globales sembradas localmente (se re-apuntan por nombre) y propias eliminadas en
+    // otro dispositivo (sus productos quedan sin categoría, como hace la FK del servidor).
+    const stale = (await db().categories.toArray()).filter(
+      (c) => !serverIds.has(c.id) && !pendingIds.has(c.id)
+    );
+    const remap = new Map(
+      stale.map((c) => [c.id, c.owner_id === null ? (serverByName.get(c.name.toLowerCase()) ?? null) : null])
+    );
 
     if (remap.size) {
       for (const p of await db().products.toArray()) {
@@ -168,7 +218,7 @@ async function pullCategories(sb: SupabaseClient): Promise<void> {
       }
       await db().categories.bulkDelete(stale.map((c) => c.id));
     }
-    await db().categories.bulkPut(rows as never[]);
+    await db().categories.bulkPut(rows.filter((r) => !pendingIds.has(r.id as string)) as never[]);
   });
 }
 
@@ -196,6 +246,11 @@ export async function pullFromServer(userId: string, ownerId: string): Promise<b
       'sales',
       'sale_items',
       'credit_payments',
+      // 0005: si el servidor aún no tiene estas tablas, fetchAll devuelve null y se omiten
+      'suppliers',
+      'purchases',
+      'supplier_payments',
+      'expenses',
     ] as const) {
       const rows = await fetchAll(sb, t, ownerId);
       if (!rows) continue;

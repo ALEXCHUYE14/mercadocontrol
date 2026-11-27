@@ -12,6 +12,7 @@ import { PaymentQrPanel } from '@/components/sales/PaymentQrPanel';
 import { useSettings } from '@/hooks/useSales';
 import { useCheckout } from '@/hooks/useProducts';
 import { cartTotals, cashChange, parseMoney, quickCashOptions, lineSubtotal } from '@/lib/logic/cart';
+import { hasWholesale, unitPriceFor } from '@/lib/logic/pricing';
 import { PAYMENT_METHODS } from '@/lib/logic/ticket';
 import { cn, errorMessage, formatPEN, formatQty } from '@/lib/utils';
 import type { PaymentMethod, Product, SaleWithItems } from '@/types';
@@ -21,6 +22,8 @@ export interface CartEntry {
   quantity: number;
   /** Texto del precio (editable) */
   price: string;
+  /** true si la persona escribió el precio a mano: ya no se ajusta solo (por mayor) */
+  manualPrice?: boolean;
 }
 
 interface CartSheetProps {
@@ -76,6 +79,10 @@ function CartBody({ entries, products, onChange, onClose, onSold }: CartSheetPro
   const update = (productId: string, patch: Partial<CartEntry>) =>
     onChange(entries.map((e) => (e.productId === productId ? { ...e, ...patch } : e)));
 
+  // Cambiar la cantidad re-aplica el precio por mayor, salvo que el precio se haya escrito a mano
+  const setQuantity = (e: CartEntry, p: Product, q: number) =>
+    update(e.productId, e.manualPrice ? { quantity: q } : { quantity: q, price: String(unitPriceFor(p, q)) });
+
   const confirm = async () => {
     if (!canConfirm) return;
     setError(null);
@@ -111,6 +118,16 @@ function CartBody({ entries, products, onChange, onClose, onSold }: CartSheetPro
                     <p className="truncate font-bold">{p.name}</p>
                     <p className="text-xs text-muted-foreground">
                       Stock {formatQty(p.current_stock, p.unit)}
+                      {hasWholesale(p) && (
+                        <>
+                          {' · '}
+                          {!e.manualPrice && e.quantity + 1e-9 >= p.wholesale_min_qty ? (
+                            <span className="font-bold text-fresco">precio por mayor</span>
+                          ) : (
+                            <span>por mayor desde {formatQty(p.wholesale_min_qty, p.unit)}</span>
+                          )}
+                        </>
+                      )}
                     </p>
                   </div>
                   <button
@@ -129,7 +146,7 @@ function CartBody({ entries, products, onChange, onClose, onSold }: CartSheetPro
                     step={step}
                     min={Math.min(step, p.current_stock)}
                     max={p.current_stock}
-                    onChange={(q) => update(e.productId, { quantity: q })}
+                    onChange={(q) => setQuantity(e, p, q)}
                     className="flex-1"
                   />
                   <div className="w-24 shrink-0">
@@ -137,7 +154,7 @@ function CartBody({ entries, products, onChange, onClose, onSold }: CartSheetPro
                       aria-label={`Precio de ${p.name}`}
                       inputMode="decimal"
                       value={e.price}
-                      onChange={(ev) => update(e.productId, { price: ev.target.value })}
+                      onChange={(ev) => update(e.productId, { price: ev.target.value, manualPrice: true })}
                       aria-invalid={price === null}
                       className="min-h-[44px] px-3 py-2 text-base"
                     />

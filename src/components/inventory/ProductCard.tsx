@@ -1,11 +1,12 @@
 'use client';
 
 import { useMemo } from 'react';
-import { AlertTriangle, Clock, Pencil, ShoppingCart, Trash2 } from 'lucide-react';
+import { AlertTriangle, Clock, PackagePlus, Pencil, ShoppingCart, Trash2 } from 'lucide-react';
 import type { Category, Product } from '@/types';
 import { computeFreshness, FRESHNESS_META, freshnessHint } from '@/lib/logic/freshness';
 import { cn, formatPEN, formatQty } from '@/lib/utils';
-import { marginPct } from '@/lib/logic/pricing';
+import { hasWholesale, marginPct } from '@/lib/logic/pricing';
+import { ProductAvatar } from '@/components/inventory/ProductAvatar';
 
 interface ProductCardProps {
   product: Product;
@@ -13,6 +14,7 @@ interface ProductCardProps {
   onWaste: (product: Product) => void;
   onSell: (product: Product) => void;
   onEdit?: (product: Product) => void;
+  onRestock?: (product: Product) => void;
   /** Alerta de stock bajo (ya calculada con el umbral efectivo) */
   lowStock?: boolean;
   /** Permisos del rol: el cajero solo vende */
@@ -26,6 +28,7 @@ export function ProductCard({
   onWaste,
   onSell,
   onEdit,
+  onRestock,
   lowStock = false,
   canWaste = true,
   canSell = true,
@@ -55,9 +58,7 @@ export function ProductCard({
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-secondary text-xl">
-                {category?.icon ?? '📦'}
-              </span>
+              <ProductAvatar product={product} category={category} className="h-11 w-11 text-sm" />
               <div className="min-w-0">
                 <h3 className="truncate text-lg font-bold leading-tight">{product.name}</h3>
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
@@ -74,7 +75,18 @@ export function ProductCard({
           </div>
 
           {/* Stock grande y legible */}
-          <div className="flex shrink-0 items-start gap-2">
+          <div className="flex shrink-0 items-start gap-1">
+            {onRestock && (
+              <button
+                type="button"
+                aria-label={`Reabastecer ${product.name}`}
+                title="Reabastecer"
+                onClick={() => onRestock(product)}
+                className="flex h-10 w-10 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground"
+              >
+                <PackagePlus className="h-4 w-4" />
+              </button>
+            )}
             {onEdit && (
               <button
                 type="button"
@@ -109,10 +121,24 @@ export function ProductCard({
             <dd className="font-semibold tabular text-muted-foreground">{formatPEN(product.avg_cost)}</dd>
           </div>
           <div className="text-right">
-            <dt className="text-xs text-muted-foreground">Margen</dt>
-            <dd className={cn('font-bold tabular', margin >= 20 ? 'text-fresco' : 'text-atencion')}>{margin}%</dd>
+            <dt className="text-xs text-muted-foreground">{margin < 0 ? 'Pierdes' : 'Margen'}</dt>
+            <dd
+              className={cn(
+                'font-bold tabular',
+                margin < 0 ? 'text-alerta' : margin >= 20 ? 'text-fresco' : 'text-atencion'
+              )}
+              title={margin < 0 ? 'El precio de venta es menor que el costo' : undefined}
+            >
+              {margin < 0 ? formatPEN(product.avg_cost - product.sale_price) : `${margin}%`}
+            </dd>
           </div>
         </dl>
+
+        {hasWholesale(product) && (
+          <p className="mt-2 text-xs font-semibold text-muted-foreground">
+            Por mayor: {formatPEN(product.wholesale_price)} desde {formatQty(product.wholesale_min_qty)} {product.unit}
+          </p>
+        )}
 
         {/* Sugerencia según semáforo */}
         {fresh.state !== 'verde' && (

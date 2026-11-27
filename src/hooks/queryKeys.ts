@@ -12,4 +12,7 @@ export const KEYS = {
   customers: ['customers'] as const,
   team: ['team'] as const,
   reports: ['reports'] as const,
+  suppliers: ['suppliers'] as const,
+  priceTrend: ['price-trend'] as const,
+  expenses: ['expenses'] as const,
 };

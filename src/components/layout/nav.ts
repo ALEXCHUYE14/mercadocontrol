@@ -6,6 +6,8 @@ import {
   Receipt,
   Settings,
   Trash2,
+  Truck,
+  WalletCards,
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
@@ -29,6 +31,8 @@ export const NAV_ITEMS: NavItem[] = [
   { href: '/fiados', label: 'Fiados', icon: Wallet, action: 'credit', primary: true },
   { href: '/mermas', label: 'Mermas', icon: Trash2, action: 'waste', primary: false },
   { href: '/cierre', label: 'Cierre', icon: Moon, action: 'closure', primary: false },
+  { href: '/proveedores', label: 'Proveedores', icon: Truck, action: 'suppliers', primary: false },
+  { href: '/gastos', label: 'Gastos', icon: WalletCards, action: 'expenses', primary: false },
   { href: '/reportes', label: 'Reportes', icon: LineChart, action: 'reports', primary: false },
   { href: '/ajustes', label: 'Ajustes', icon: Settings, primary: false },
 ];

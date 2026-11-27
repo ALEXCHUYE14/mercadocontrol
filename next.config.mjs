@@ -11,8 +11,9 @@ const nextConfig = {
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-          // Micrófono habilitado solo para esta app (dictado por voz); sin cámara/geolocalización
-          { key: 'Permissions-Policy', value: 'microphone=(self), camera=(), geolocation=()' },
+          // Micrófono (dictado por voz) y cámara (escanear códigos de barras) solo para esta
+          // app: ningún sitio externo incrustado puede usarlos. Sin geolocalización.
+          { key: 'Permissions-Policy', value: 'microphone=(self), camera=(self), geolocation=()' },
         ],
       },
       // Los headers permiten que el Service Worker controle todo el scope
