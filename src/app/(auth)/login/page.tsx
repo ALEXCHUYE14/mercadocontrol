@@ -89,17 +89,24 @@ export default function LoginPage() {
     <main className="grid min-h-dvh lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
       {/* Panel de marca (solo escritorio) */}
       <section className="relative hidden overflow-hidden bg-[#063B2E] text-white lg:flex lg:flex-col lg:justify-between lg:p-12 xl:p-14">
-        {/* Textura sutil: cuadrícula de etiquetas de precio, muy tenue */}
+        {/*
+          Foto de fondo: puesto de frutas. <img> a propósito (archivo estático de /public que el
+          Service Worker guarda en caché para uso sin internet). Es decorativa: alt vacío.
+        */}
+        <img
+          src="/img/mercado-fondo.jpg"
+          alt=""
+          aria-hidden
+          width={736}
+          height={1209}
+          loading="eager"
+          decoding="async"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[center_60%]"
+        />
+        {/* Velo verde: mantiene la identidad de marca y garantiza contraste del texto blanco */}
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-0 opacity-[0.06]"
-          style={{
-            backgroundImage:
-              'linear-gradient(to right, #fff 1px, transparent 1px), linear-gradient(to bottom, #fff 1px, transparent 1px)',
-            backgroundSize: '56px 56px',
-            maskImage: 'radial-gradient(ellipse at 70% 55%, black 20%, transparent 70%)',
-            WebkitMaskImage: 'radial-gradient(ellipse at 70% 55%, black 20%, transparent 70%)',
-          }}
+          className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgb(6_59_46/0.92)_0%,rgb(6_59_46/0.78)_45%,rgb(6_59_46/0.55)_75%,rgb(6_59_46/0.9)_100%)]"
         />
 
         <div className="relative flex items-center gap-3">
