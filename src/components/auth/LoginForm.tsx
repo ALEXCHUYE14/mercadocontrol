@@ -133,28 +133,25 @@ export function LoginForm() {
   };
 
   const secretLabel = isLocal ? 'Clave de acceso' : 'Contraseña';
-  const title = view === 'signin' ? 'Bienvenido' : isLocal ? 'Crea tu acceso' : 'Crea tu cuenta';
+  const title =
+    view === 'signin' ? 'Ingresa a tu cuenta' : isLocal ? 'Crea tu clave de acceso' : 'Registra tu puesto';
   const subtitle =
     view === 'signin'
       ? isLocal
-        ? 'Ingresa tu clave para acceder al sistema'
-        : 'Ingresa tus credenciales para acceder al sistema'
+        ? 'Escribe la clave de este dispositivo.'
+        : 'Usa el correo con el que te registraste.'
       : isLocal
-        ? 'Protege esta app en tu dispositivo con una clave'
-        : 'Toma menos de un minuto';
+        ? 'Protege la app en este dispositivo. Toma menos de un minuto.'
+        : 'Crea tu cuenta en menos de un minuto.';
 
   return (
     <div>
-      <header className="mb-6">
-        <h1 className="text-3xl font-extrabold tracking-tight text-emerald-900 dark:text-emerald-300">{title}</h1>
-        <p className="mt-1.5 text-muted-foreground">{subtitle}</p>
+      <header className="mb-8">
+        <h1 className="text-[1.875rem] font-extrabold leading-tight tracking-[-0.02em] text-foreground">{title}</h1>
+        <p className="mt-2 text-[15px] text-muted-foreground">{subtitle}</p>
       </header>
 
-      <form
-        onSubmit={submit}
-        noValidate
-        className="space-y-5 rounded-3xl border border-border/70 bg-card p-6 shadow-card sm:p-8"
-      >
+      <form onSubmit={submit} noValidate className="space-y-5">
         {view === 'signup' && (
           <>
             <Field label="Tu nombre" htmlFor="fullName">
@@ -176,19 +173,37 @@ export function LoginForm() {
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="usuario@correo.com"
+              placeholder="tucorreo@ejemplo.com"
+              className="text-base"
             />
           </Field>
         )}
 
-        <Field label={secretLabel} htmlFor="password">
-          <PasswordInput
-            id="password"
-            value={password}
-            onChange={setPassword}
-            autoComplete={view === 'signin' ? 'current-password' : 'new-password'}
-          />
-        </Field>
+        <div>
+          <Field label={secretLabel} htmlFor="password">
+            <PasswordInput
+              id="password"
+              value={password}
+              onChange={setPassword}
+              autoComplete={view === 'signin' ? 'current-password' : 'new-password'}
+            />
+          </Field>
+          {!isLocal && view === 'signin' && (
+            <div className="mt-2 flex justify-end">
+              <Link
+                href="/recuperar"
+                className="rounded text-sm font-semibold text-emerald-700 underline-offset-4 hover:underline dark:text-emerald-400"
+              >
+                ¿Olvidaste tu contraseña?
+              </Link>
+            </div>
+          )}
+          {view === 'signup' && (
+            <p className="mt-1.5 text-xs text-muted-foreground">
+              Mínimo {isLocal ? MIN_LOCAL_SECRET_LENGTH : MIN_PASSWORD_LENGTH} caracteres.
+            </p>
+          )}
+        </div>
 
         {view === 'signup' && isLocal && (
           <Field label="Repite la clave" htmlFor="confirm">
@@ -196,42 +211,52 @@ export function LoginForm() {
           </Field>
         )}
 
-        {!isLocal && view === 'signin' && (
-          <div className="-mt-2 text-right">
-            <Link href="/recuperar" className="text-sm font-semibold text-emerald-700 underline-offset-4 hover:underline dark:text-emerald-400">
-              ¿Olvidaste tu contraseña?
-            </Link>
-          </div>
-        )}
-
-        {notice && <p role="status" className="rounded-xl bg-fresco/10 px-3 py-2 text-sm font-semibold text-emerald-700 dark:text-emerald-300">{notice}</p>}
-        <ErrorNote message={error} />
-
-        <Button type="submit" size="lg" className="w-full" disabled={busy}>
-          {view === 'signin' ? <Lock className="h-5 w-5" /> : <UserPlus className="h-5 w-5" />}
-          {busy ? 'Un momento…' : view === 'signin' ? 'Ingresar al sistema' : 'Crear cuenta'}
-        </Button>
-
-        {/* En modo local solo existe una cuenta por dispositivo: no hay alternancia */}
-        {!isLocal && (
-          <p className="text-center text-sm text-muted-foreground">
-            {view === 'signin' ? '¿Aún no tienes cuenta?' : '¿Ya tienes cuenta?'}{' '}
-            <button
-              type="button"
-              onClick={() => switchView(view === 'signin' ? 'signup' : 'signin')}
-              className="font-bold text-emerald-700 underline-offset-4 hover:underline dark:text-emerald-400"
-            >
-              {view === 'signin' ? 'Regístrate' : 'Inicia sesión'}
-            </button>
+        {notice && (
+          <p
+            role="status"
+            className="rounded-xl border border-fresco/30 bg-fresco/10 px-3.5 py-2.5 text-sm font-semibold text-emerald-800 dark:text-emerald-300"
+          >
+            {notice}
           </p>
         )}
+        <ErrorNote message={error} />
+
+        <Button type="submit" size="lg" className="w-full" disabled={busy} aria-busy={busy}>
+          {busy ? (
+            <>
+              <span aria-hidden className="h-5 w-5 animate-spin rounded-full border-[2.5px] border-white/40 border-t-white" />
+              Un momento…
+            </>
+          ) : view === 'signin' ? (
+            'Ingresar'
+          ) : (
+            <>
+              <UserPlus className="h-5 w-5" aria-hidden />
+              Crear cuenta
+            </>
+          )}
+        </Button>
       </form>
 
-      <SupportLink className="mt-5" />
+      {/* En modo local solo existe una cuenta por dispositivo: no hay alternancia */}
+      {!isLocal && (
+        <p className="mt-8 border-t border-border pt-6 text-center text-sm text-muted-foreground">
+          {view === 'signin' ? '¿Primera vez en MercadoControl?' : '¿Ya tienes cuenta?'}{' '}
+          <button
+            type="button"
+            onClick={() => switchView(view === 'signin' ? 'signup' : 'signin')}
+            className="rounded font-bold text-emerald-700 underline-offset-4 hover:underline dark:text-emerald-400"
+          >
+            {view === 'signin' ? 'Registra tu puesto' : 'Inicia sesión'}
+          </button>
+        </p>
+      )}
+
+      <SupportLink className={isLocal ? 'mt-8' : 'mt-3'} />
 
       {isLocal && (
         <p className="mt-3 text-center text-xs text-muted-foreground">
-          Modo sin nube: tus datos viven solo en este dispositivo.
+          Modo sin nube: tus datos se guardan solo en este dispositivo.
         </p>
       )}
     </div>
