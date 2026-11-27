@@ -1,6 +1,5 @@
 import type { Metadata } from 'next';
 import { LoginForm } from '@/components/auth/LoginForm';
-import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { cn } from '@/lib/utils';
 
 export const metadata: Metadata = { title: 'Ingresar' };
@@ -141,13 +140,10 @@ export default function LoginPage() {
 
       {/* Formulario */}
       <section className="relative flex flex-col px-5 pb-8 pt-5 sm:px-8 lg:px-12 lg:py-10">
-        <div className="flex items-center justify-between">
-          {/* Marca compacta en móvil (en escritorio la lleva el panel) */}
-          <div className="flex items-center gap-2.5 lg:invisible">
-            <BrandMark className="h-10 w-10" />
-            <span className="text-base font-extrabold tracking-tight">MercadoControl</span>
-          </div>
-          <ThemeToggle />
+        {/* Marca compacta en móvil (en escritorio la lleva el panel) */}
+        <div className="flex items-center gap-2.5 lg:hidden">
+          <BrandMark className="h-10 w-10" />
+          <span className="text-base font-extrabold tracking-tight">MercadoControl</span>
         </div>
 
         <div className="flex flex-1 items-start justify-center pt-10 sm:items-center sm:pt-0">
